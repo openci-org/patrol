@@ -60,7 +60,6 @@ class DeviceFinder {
   Future<List<Device>> find(
     List<String> devices, {
     required FlutterCommand flutterCommand,
-    bool allowAlias = false,
   }) async {
     final attachedDevices = await getAttachedDevices(
       flutterCommand: flutterCommand,
@@ -69,8 +68,82 @@ class DeviceFinder {
     return findDevicesToUse(
       attachedDevices: attachedDevices,
       wantDevices: devices,
-      allowAlias: allowAlias,
     );
+  }
+
+  /// Selects test devices by alias or by the usual device name or ID.
+  Future<Map<String, Device>> findForTest(
+    List<String> wantDevices, {
+    required FlutterCommand flutterCommand,
+  }) async {
+    if (wantDevices case [final name]) {
+      final bundled = Device.bundledForTest(name);
+      if (bundled != null) {
+        return {bundled.id: bundled};
+      }
+    }
+
+    final attachedDevices = await getAttachedDevices(
+      flutterCommand: flutterCommand,
+    );
+    return findTestDevicesToUse(
+      attachedDevices: attachedDevices,
+      wantDevices: wantDevices,
+    );
+  }
+
+  @visibleForTesting
+  Map<String, Device> findTestDevicesToUse({
+    required List<Device> attachedDevices,
+    required List<String> wantDevices,
+  }) {
+    if (attachedDevices.isEmpty) {
+      throwToolExit('No devices attached');
+    }
+
+    final hasAliases = wantDevices.any((value) {
+      final selector = value.trim();
+      return selector.contains('=') &&
+          !attachedDevices.any(
+            (device) => device.id == selector || device.name == selector,
+          );
+    });
+    if (!hasAliases) {
+      final devices = findDevicesToUse(
+        attachedDevices: attachedDevices,
+        wantDevices: wantDevices,
+      );
+      final devicesById = {for (final device in devices) device.id: device};
+      if (devicesById.length != devices.length) {
+        throwToolExit('Multiple selected devices share the same device ID.');
+      }
+      return devicesById;
+    }
+
+    final devices = <String, Device>{};
+    final selectedIds = <String>{};
+    for (final value in wantDevices) {
+      final parts = value.split('=').map((part) => part.trim()).toList();
+      if (parts.length != 2 || parts.any((part) => part.isEmpty)) {
+        throwToolExit('Invalid device mapping "$value". Use name=device-id.');
+      }
+      final [alias, id] = parts;
+      if (devices.containsKey(alias)) {
+        throwToolExit('Device alias "$alias" was specified more than once.');
+      }
+      if (!selectedIds.add(id)) {
+        throwToolExit('Device $id was specified more than once.');
+      }
+      devices[alias] = attachedDevices.firstWhere(
+        (device) => device.id == id,
+        orElse: () => throwToolExit('Device $id is not attached'),
+      );
+    }
+
+    for (final MapEntry(key: alias, value: device) in devices.entries) {
+      _logger.detail('Selected device $alias (${device.id})');
+    }
+    return devices;
   }
 
   /// Transforms device names into [Device] objects.
@@ -93,7 +166,6 @@ class DeviceFinder {
   List<Device> findDevicesToUse({
     required List<Device> attachedDevices,
     required List<String> wantDevices,
-    bool allowAlias = false,
   }) {
     // sanitize device names
     for (var i = 0; i < wantDevices.length; i++) {
@@ -139,25 +211,7 @@ class DeviceFinder {
       }
 
       if (!attachedDevicesSet.any(predicate)) {
-        if (!allowAlias ||
-            wantDevices.length != 1 ||
-            !wantDevice.contains('=')) {
-          throwToolExit('Device $wantDevice is not attached');
-        }
-
-        final parts = wantDevice.split('=').map((part) => part.trim()).toList();
-        if (parts.length != 2 || parts.any((part) => part.isEmpty)) {
-          throwToolExit(
-            'Invalid device mapping "$wantDevice". Use name=device-id.',
-          );
-        }
-        final [alias, id] = parts;
-        final device = attachedDevices.firstWhere(
-          (device) => device.id == id,
-          orElse: () => throwToolExit('Device $id is not attached'),
-        );
-        _logger.detail('Selected device $alias (${device.id})');
-        return [device];
+        throwToolExit('Device $wantDevice is not attached');
       }
     }
 

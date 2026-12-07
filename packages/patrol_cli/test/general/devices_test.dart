@@ -119,23 +119,6 @@ void main() {
       expect(devicesToUse, [androidDevice]);
     });
 
-    test('resolves an alias by device ID even when a device name matches', () {
-      const otherDevice = Device(
-        name: androidDeviceId,
-        id: 'emulator-5556',
-        targetPlatform: TargetPlatform.android,
-        real: false,
-      );
-
-      final devicesToUse = deviceFinder.findDevicesToUse(
-        attachedDevices: [otherDevice, androidDevice],
-        wantDevices: ['deviceA=$androidDeviceId'],
-        allowAlias: true,
-      );
-
-      expect(devicesToUse, [androidDevice]);
-    });
-
     test('finds Android device by its name', () {
       final devicesToUse = deviceFinder.findDevicesToUse(
         attachedDevices: [androidDevice, iosDevice],
@@ -162,6 +145,57 @@ void main() {
 
       expect(devicesToUse, [iosDevice]);
     });
+  });
+
+  group('findTestDevicesToUse()', () {
+    const otherDevice = Device(
+      name: androidDeviceId,
+      id: 'emulator-5556',
+      targetPlatform: TargetPlatform.android,
+      real: false,
+    );
+
+    test('maps aliases to device IDs in the requested order', () {
+      final devices = deviceFinder.findTestDevicesToUse(
+        attachedDevices: [otherDevice, androidDevice],
+        wantDevices: ['deviceA=$androidDeviceId', 'deviceB=${otherDevice.id}'],
+      );
+
+      expect(devices, {'deviceA': androidDevice, 'deviceB': otherDevice});
+      expect(devices.keys, ['deviceA', 'deviceB']);
+    });
+
+    final invalidMappings = [
+      (
+        ['deviceA=$androidDeviceId', 'deviceA=${otherDevice.id}'],
+        'Device alias "deviceA" was specified more than once.',
+      ),
+      (
+        ['deviceA=$androidDeviceId', 'deviceB=$androidDeviceId'],
+        'Device $androidDeviceId was specified more than once.',
+      ),
+      (
+        ['deviceA=$androidDeviceId', 'deviceB=emulator-5558'],
+        'Device emulator-5558 is not attached',
+      ),
+      (
+        ['deviceA=$androidDeviceId', otherDevice.id],
+        'Invalid device mapping "${otherDevice.id}". Use name=device-id.',
+      ),
+    ];
+    for (final (arguments, message) in invalidMappings) {
+      test(message, () {
+        expect(
+          () => deviceFinder.findTestDevicesToUse(
+            attachedDevices: [otherDevice, androidDevice],
+            wantDevices: arguments,
+          ),
+          throwsA(
+            isA<ToolExit>().having((err) => err.message, 'message', message),
+          ),
+        );
+      });
+    }
   });
 
   group('Device.bundledForTest()', () {
