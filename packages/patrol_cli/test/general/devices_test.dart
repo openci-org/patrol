@@ -119,6 +119,23 @@ void main() {
       expect(devicesToUse, [androidDevice]);
     });
 
+    test('resolves an alias by device ID even when a device name matches', () {
+      const otherDevice = Device(
+        name: androidDeviceId,
+        id: 'emulator-5556',
+        targetPlatform: TargetPlatform.android,
+        real: false,
+      );
+
+      final devicesToUse = deviceFinder.findDevicesToUse(
+        attachedDevices: [otherDevice, androidDevice],
+        wantDevices: ['deviceA=$androidDeviceId'],
+        allowAlias: true,
+      );
+
+      expect(devicesToUse, [androidDevice]);
+    });
+
     test('finds Android device by its name', () {
       final devicesToUse = deviceFinder.findDevicesToUse(
         attachedDevices: [androidDevice, iosDevice],

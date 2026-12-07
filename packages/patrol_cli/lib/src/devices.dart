@@ -60,6 +60,7 @@ class DeviceFinder {
   Future<List<Device>> find(
     List<String> devices, {
     required FlutterCommand flutterCommand,
+    bool allowAlias = false,
   }) async {
     final attachedDevices = await getAttachedDevices(
       flutterCommand: flutterCommand,
@@ -68,6 +69,7 @@ class DeviceFinder {
     return findDevicesToUse(
       attachedDevices: attachedDevices,
       wantDevices: devices,
+      allowAlias: allowAlias,
     );
   }
 
@@ -91,6 +93,7 @@ class DeviceFinder {
   List<Device> findDevicesToUse({
     required List<Device> attachedDevices,
     required List<String> wantDevices,
+    bool allowAlias = false,
   }) {
     // sanitize device names
     for (var i = 0; i < wantDevices.length; i++) {
@@ -136,7 +139,25 @@ class DeviceFinder {
       }
 
       if (!attachedDevicesSet.any(predicate)) {
-        throwToolExit('Device $wantDevice is not attached');
+        if (!allowAlias ||
+            wantDevices.length != 1 ||
+            !wantDevice.contains('=')) {
+          throwToolExit('Device $wantDevice is not attached');
+        }
+
+        final parts = wantDevice.split('=').map((part) => part.trim()).toList();
+        if (parts.length != 2 || parts.any((part) => part.isEmpty)) {
+          throwToolExit(
+            'Invalid device mapping "$wantDevice". Use name=device-id.',
+          );
+        }
+        final [alias, id] = parts;
+        final device = attachedDevices.firstWhere(
+          (device) => device.id == id,
+          orElse: () => throwToolExit('Device $id is not attached'),
+        );
+        _logger.detail('Selected device $alias (${device.id})');
+        return [device];
       }
     }
 

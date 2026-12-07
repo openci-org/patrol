@@ -169,7 +169,11 @@ class TestCommand extends PatrolCommand {
 
     final devices = bundledDevice != null
         ? [bundledDevice]
-        : await _deviceFinder.find(wantDevices, flutterCommand: flutterCommand);
+        : await _deviceFinder.find(
+            wantDevices,
+            flutterCommand: flutterCommand,
+            allowAlias: true,
+          );
 
     _logger.detail('Received ${devices.length} device(s) to run on');
     for (final device in devices) {
