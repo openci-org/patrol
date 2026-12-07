@@ -71,6 +71,54 @@ class DeviceFinder {
     );
   }
 
+  /// Selects one test device, keyed by its alias or device ID.
+  Future<Map<String, Device>> findForTest(
+    List<String> wantDevices, {
+    required FlutterCommand flutterCommand,
+  }) async {
+    final selector = wantDevices.singleOrNull?.trim();
+    final bundled = selector == null ? null : Device.bundledForTest(selector);
+    if (bundled != null) {
+      return {bundled.id: bundled};
+    }
+
+    final attachedDevices = await getAttachedDevices(
+      flutterCommand: flutterCommand,
+    );
+    if (attachedDevices.isEmpty) {
+      throwToolExit('No devices attached');
+    }
+
+    if (selector != null &&
+        selector.contains('=') &&
+        !attachedDevices.any(
+          (device) => device.id == selector || device.name == selector,
+        )) {
+      final parts = selector.split('=').map((part) => part.trim()).toList();
+      if (parts.length != 2 || parts.any((part) => part.isEmpty)) {
+        throwToolExit(
+          'Invalid device mapping "$selector". Use name=device-id.',
+        );
+      }
+      final [alias, id] = parts;
+      final device = attachedDevices.firstWhere(
+        (device) => device.id == id,
+        orElse: () => throwToolExit('Device $id is not attached'),
+      );
+      return {alias: device};
+    }
+
+    final devices = findDevicesToUse(
+      attachedDevices: attachedDevices,
+      wantDevices: wantDevices,
+    );
+    if (devices.length > 1) {
+      throwToolExit('Running tests on multiple devices is not yet supported.');
+    }
+    final device = devices.single;
+    return {device.id: device};
+  }
+
   /// Transforms device names into [Device] objects.
   ///
   /// ### Edge cases

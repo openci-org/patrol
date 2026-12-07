@@ -161,30 +161,15 @@ class TestCommand extends PatrolCommand {
       _logger.detail('Received build number: $buildNumber');
     }
 
-    final wantDevices = stringsArg('device');
-    final bundledDevice = switch (wantDevices) {
-      [final name] => Device.bundledForTest(name),
-      _ => null,
-    };
-
-    final devices = bundledDevice != null
-        ? [bundledDevice]
-        : await _deviceFinder.find(wantDevices, flutterCommand: flutterCommand);
-
-    _logger.detail('Received ${devices.length} device(s) to run on');
-    for (final device in devices) {
-      _logger.detail('Received device: ${device.name} (${device.id})');
+    final devices = await _deviceFinder.findForTest(
+      stringsArg('device'),
+      flutterCommand: flutterCommand,
+    );
+    final MapEntry(key: deviceAlias, value: device) = devices.entries.single;
+    _logger.detail('Received device: ${device.name} (${device.id})');
+    if (deviceAlias != device.id) {
+      _logger.detail('Selected device $deviceAlias (${device.id})');
     }
-
-    if (devices.length > 1) {
-      // TODO: Throw an error when running on more than 1 device
-      _logger.warn('''
-Running on multiple devices is deprecated and will be removed in the future.
-See https://github.com/leancodepl/patrol/issues/1316 to learn more.
-''');
-    }
-
-    final device = devices.single;
     final isWeb = device.targetPlatform == TargetPlatform.web;
 
     final emitTestManifest =

@@ -1,6 +1,7 @@
 import 'package:dispose_scope/dispose_scope.dart';
 import 'package:patrol_cli/src/base/exceptions.dart';
 import 'package:patrol_cli/src/devices.dart';
+import 'package:patrol_cli/src/runner/flutter_command.dart';
 import 'package:test/test.dart';
 
 import '../src/fixtures.dart';
@@ -147,6 +148,28 @@ void main() {
     });
   });
 
+  test(
+    'findForTest maps the alias to the device with the matching ID',
+    () async {
+      const otherDevice = Device(
+        name: androidDeviceId,
+        id: 'emulator-5556',
+        targetPlatform: TargetPlatform.android,
+        real: false,
+      );
+      final finder = _DeviceFinderWithAttachedDevices([
+        otherDevice,
+        androidDevice,
+      ]);
+
+      final devices = await finder.findForTest([
+        'deviceA=$androidDeviceId',
+      ], flutterCommand: const FlutterCommand('flutter'));
+
+      expect(devices, {'deviceA': androidDevice});
+    },
+  );
+
   group('Device.bundledForTest()', () {
     test('returns a synthetic web device for chrome', () {
       final device = Device.bundledForTest('chrome');
@@ -173,4 +196,20 @@ void main() {
       expect(Device.bundledForTest('emulator-5554'), isNull);
     });
   });
+}
+
+class _DeviceFinderWithAttachedDevices extends DeviceFinder {
+  _DeviceFinderWithAttachedDevices(this.attachedDevices)
+    : super(
+        processManager: MockProcessManager(),
+        parentDisposeScope: DisposeScope(),
+        logger: MockLogger(),
+      );
+
+  final List<Device> attachedDevices;
+
+  @override
+  Future<List<Device>> getAttachedDevices({
+    required FlutterCommand flutterCommand,
+  }) async => attachedDevices;
 }
