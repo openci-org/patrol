@@ -141,6 +141,10 @@ void patrolTest(
   );
   final patrolBinding = PatrolBinding.ensureInitialized(platformAutomator)
     ..framePolicy = framePolicy;
+  // Native automation can enable semantics while Flutter is starting a test.
+  // Install Patrol's workaround before testWidgets records its initial handle
+  // count. The test callback itself would already be too late (issue #1474).
+  patrolBinding.platformDispatcher.onSemanticsEnabledChanged = () {};
 
   if (skip ?? false) {
     patrolLog.log(TestEntry(name: description, status: TestEntryStatus.skip));
@@ -153,13 +157,6 @@ void patrolTest(
     variant: variant,
     tags: tags,
     (widgetTester) async {
-      widgetTester.binding.platformDispatcher.onSemanticsEnabledChanged = () {
-        // This callback is empty on purpose. It's a workaround for tests
-        // failing on iOS and (from Flutter 3.29.0) on Android.
-        //
-        // See https://github.com/leancodepl/patrol/issues/1474
-      };
-
       if (!constants.hotRestartEnabled) {
         // If Patrol's native automation feature is enabled, then this test will
         // be executed only if the native side requested it to be executed.
@@ -193,7 +190,9 @@ void patrolTest(
       );
       try {
         await callback(patrolTester);
-      } catch (_) {
+        await patrolTester.deviceSession?.finish();
+      } catch (error) {
+        await patrolTester.deviceSession?.fail(error);
         // Capture the failing screen before teardown pumps the next frame.
         if (constants.screenshotOnFailureEnabled) {
           await patrolTester.takeNativeScreenshot('failure');
@@ -208,6 +207,8 @@ void patrolTest(
           global_state.markCurrentTestFailureReported();
         }
         rethrow;
+      } finally {
+        patrolTester.deviceSession?.close();
       }
 
       // In develop mode the exception gatherer is off, so exceptions the

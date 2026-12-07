@@ -216,6 +216,60 @@ class DeviceFinder {
   }
 }
 
+/// Resolves the aliases used by device-scoped steps while keeping the usual
+/// interactive and bundled-device selection for single-device tests.
+extension TestDeviceSelection on DeviceFinder {
+  Future<Map<String, Device>> findForTest(
+    List<String> arguments, {
+    required FlutterCommand flutterCommand,
+  }) async {
+    if (arguments.length <= 1 &&
+        !arguments.any((value) => value.contains('='))) {
+      final bundled = arguments.isEmpty
+          ? null
+          : Device.bundledForTest(arguments.single);
+      final devices = bundled == null
+          ? await find(arguments, flutterCommand: flutterCommand)
+          : [bundled];
+      return {for (final device in devices) device.id: device};
+    }
+    final selectors = <String, String>{};
+    for (final value in arguments) {
+      final parts = value.split('=').map((part) => part.trim()).toList();
+      if (parts.length > 2 ||
+          parts.any((part) => part.isEmpty) ||
+          selectors.containsKey(parts.first) ||
+          parts.last == 'all') {
+        throwToolExit(
+          'Invalid or duplicate device mapping "$value". Use name=device-id.',
+        );
+      }
+      selectors[parts.first] = parts.last;
+    }
+    if (selectors.length < 2) {
+      throwToolExit('Specify at least two device mappings.');
+    }
+    final attached = await find(
+      selectors.values.toList(),
+      flutterCommand: flutterCommand,
+    );
+    final result = <String, Device>{};
+    for (final entry in selectors.entries) {
+      final matches = attached.where(
+        (d) => d.id == entry.value || d.name == entry.value,
+      );
+      if (matches.length != 1 ||
+          result.values.any((d) => d.id == matches.single.id)) {
+        throwToolExit(
+          'Each device name must select one distinct device: ${entry.value}',
+        );
+      }
+      result[entry.key] = matches.single;
+    }
+    return result;
+  }
+}
+
 class Device {
   const Device({
     required this.name,

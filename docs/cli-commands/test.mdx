@@ -55,6 +55,36 @@ test and is not run.
 
 <Info>There's no difference between `--target` and `--targets`.</Info>
 
+### Coordinating Android devices
+
+Give each attached Android device a name. Patrol builds the app and test APKs
+once, then starts the same scenario on each device.
+
+```sh
+patrol test --target patrol_test/chat_test.dart \
+  --devices deviceA=emulator-5554,deviceB=emulator-5556
+```
+
+```dart
+patrolTest('message delivered across devices', ($) async {
+  await app.main();
+  await $.device('deviceA').tap(#sendButton);
+  await $.device('deviceB').waitUntilVisible(find.text('New message'));
+});
+```
+
+Each device runs the shared setup. At a device-scoped step, all participants
+wait until everyone reaches that step. The named device uses its own
+`WidgetTester` and everyone waits for the result. Await the steps in the same
+order on each device. Put device-specific branches, native permission dialogs,
+or arbitrary Dart assertions inside `await $.device('deviceB').run((local) async { ... })`.
+A missing device, failed step, or disagreement about the next step fails the run.
+Coordinated execution currently supports Android. Coverage and video recording
+require a single-device run.
+
+For a prebuilt app, use the same `--devices` mapping with
+[`test-without-building`](/cli-commands/test-without-building).
+
 ### Tags
 
 You can use tags to run only tests with specific tags. 

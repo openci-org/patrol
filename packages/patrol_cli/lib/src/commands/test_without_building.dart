@@ -40,7 +40,7 @@ class TestWithoutBuildingCommand extends PatrolCommand {
        _logger = logger {
     // Only options that affect *running* prebuilt artifacts: which device, which
     // artifacts (build mode + flavor), which tests, and how results are shown.
-    usesDeviceOption();
+    usesDeviceOption(coordinated: true);
     usesBuildModeSelectionOption();
     usesFlavorOption();
     usesPortOptions();
@@ -92,15 +92,18 @@ class TestWithoutBuildingCommand extends PatrolCommand {
 
     final config = _pubspecReader.read();
 
-    final wantDevices = stringsArg('device');
-    final bundledDevice = switch (wantDevices) {
-      [final name] => Device.bundledForTest(name),
-      _ => null,
-    };
-    final devices = bundledDevice != null
-        ? [bundledDevice]
-        : await _deviceFinder.find(wantDevices, flutterCommand: flutterCommand);
-    final device = devices.single;
+    final devices = await _deviceFinder.findForTest(
+      stringsArg('device'),
+      flutterCommand: flutterCommand,
+    );
+    final device = devices.values.first;
+    if (devices.length > 1 &&
+        devices.values.any((d) => d.targetPlatform != TargetPlatform.android)) {
+      _logger.err(
+        'Coordinated device tests currently require Android devices.',
+      );
+      return 1;
+    }
 
     if (device.targetPlatform != TargetPlatform.android &&
         device.targetPlatform != TargetPlatform.iOS) {
@@ -137,16 +140,28 @@ class TestWithoutBuildingCommand extends PatrolCommand {
     try {
       switch (device.targetPlatform) {
         case TargetPlatform.android:
+          final options = AndroidAppOptions(
+            flutter: flutterOpts,
+            packageName:
+                stringArg('package-name') ?? config.android.packageName,
+            appServerPort: super.appServerPort,
+            testServerPort: super.testServerPort,
+            uninstall: false,
+            emitTestManifest: true,
+          );
+          if (devices.length > 1) {
+            await _androidTestBackend.executeOnDevices(
+              options,
+              devices,
+              onlyTests: onlyTests,
+              showFlutterLogs: showFlutterLogs,
+              hideTestSteps: hideTestSteps,
+              clearTestSteps: clearTestSteps,
+            );
+            break;
+          }
           await _androidTestBackend.executeWithoutBuilding(
-            AndroidAppOptions(
-              flutter: flutterOpts,
-              packageName:
-                  stringArg('package-name') ?? config.android.packageName,
-              appServerPort: super.appServerPort,
-              testServerPort: super.testServerPort,
-              uninstall: false,
-              emitTestManifest: true,
-            ),
+            options,
             device,
             flavor: flavor,
             showFlutterLogs: showFlutterLogs,

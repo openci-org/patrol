@@ -33,6 +33,16 @@ is only possible thanks to the static native tests that discovery generates.
 
 ### Examples
 
+**Run a coordinated Android scenario**
+
+```sh
+patrol test-without-building --only patrol_test/chat_test.dart \
+  --devices deviceA=emulator-5554,deviceB=emulator-5556
+```
+
+See [coordinating Android devices](/cli-commands/test#coordinating-android-devices)
+for the test API and execution order.
+
 **Run everything that was built**
 
 ```bash

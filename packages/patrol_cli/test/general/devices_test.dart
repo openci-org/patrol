@@ -1,6 +1,8 @@
 import 'package:dispose_scope/dispose_scope.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:patrol_cli/src/base/exceptions.dart';
 import 'package:patrol_cli/src/devices.dart';
+import 'package:patrol_cli/src/runner/flutter_command.dart';
 import 'package:test/test.dart';
 
 import '../src/fixtures.dart';
@@ -18,6 +20,45 @@ void main() {
       parentDisposeScope: disposeScope,
       logger: logger,
     );
+  });
+
+  group('named test devices', () {
+    const flutter = FlutterCommand('flutter');
+    const second = Device(
+      name: 'other',
+      id: 'emulator-5556',
+      targetPlatform: TargetPlatform.android,
+      real: false,
+    );
+
+    test(
+      'maps aliases even when discovery returns the devices in a different order',
+      () async {
+        final finder = MockDeviceFinder();
+        when(
+          () => finder.find(any(), flutterCommand: flutter),
+        ).thenAnswer((_) async => [second, androidDevice]);
+        final devices = await finder.findForTest([
+          'A=$androidDeviceId',
+          'B=${second.id}',
+        ], flutterCommand: flutter);
+        expect(devices, {'A': androidDevice, 'B': second});
+      },
+    );
+
+    test('rejects two aliases for the same physical device', () async {
+      final finder = MockDeviceFinder();
+      when(
+        () => finder.find(any(), flutterCommand: flutter),
+      ).thenAnswer((_) async => [androidDevice]);
+      await expectLater(
+        finder.findForTest([
+          'A=$androidDeviceId',
+          'B=$androidDeviceName',
+        ], flutterCommand: flutter),
+        throwsA(isA<ToolExit>()),
+      );
+    });
   });
 
   group('findDevicesToUse()', () {

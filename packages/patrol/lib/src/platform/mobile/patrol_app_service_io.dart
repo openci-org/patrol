@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:http_multi_server/http_multi_server.dart';
 import 'package:patrol/patrol.dart';
 import 'package:patrol/src/common.dart';
+import 'package:patrol/src/device_test_session.dart';
 import 'package:patrol/src/platform/contracts/contracts.dart';
 import 'package:patrol/src/platform/contracts/patrol_app_service_server.dart';
 import 'package:patrol/src/platform/mobile/patrol_runtime_ports.dart';
@@ -38,7 +39,12 @@ Future<void> runAppService(PatrolAppService service) async {
   final server = await HttpMultiServer.loopback(service.port);
   server.idleTimeout = _idleTimeout;
 
-  shelf_io.serveRequests(server, pipeline);
+  shelf_io.serveRequests(
+    server,
+    (request) => request.url.path == 'multiDeviceStep'
+        ? DeviceTestSession.handle(request)
+        : pipeline(request),
+  );
 
   final address = server.address;
 

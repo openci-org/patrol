@@ -53,7 +53,7 @@ class TestCommand extends PatrolCommand {
        _analytics = analytics,
        _logger = logger {
     usesTargetOption();
-    usesDeviceOption();
+    usesDeviceOption(coordinated: true);
     usesBuildModeOption();
     usesFlavorOption();
     usesDartDefineOption();
@@ -161,34 +161,37 @@ class TestCommand extends PatrolCommand {
       _logger.detail('Received build number: $buildNumber');
     }
 
-    final wantDevices = stringsArg('device');
-    final bundledDevice = switch (wantDevices) {
-      [final name] => Device.bundledForTest(name),
-      _ => null,
-    };
-
-    final devices = bundledDevice != null
-        ? [bundledDevice]
-        : await _deviceFinder.find(wantDevices, flutterCommand: flutterCommand);
+    final devices = await _deviceFinder.findForTest(
+      stringsArg('device'),
+      flutterCommand: flutterCommand,
+    );
 
     _logger.detail('Received ${devices.length} device(s) to run on');
-    for (final device in devices) {
+    for (final device in devices.values) {
       _logger.detail('Received device: ${device.name} (${device.id})');
     }
 
-    if (devices.length > 1) {
-      // TODO: Throw an error when running on more than 1 device
-      _logger.warn('''
-Running on multiple devices is deprecated and will be removed in the future.
-See https://github.com/leancodepl/patrol/issues/1316 to learn more.
-''');
+    final coordinated = devices.length > 1;
+    if (coordinated &&
+        devices.values.any((d) => d.targetPlatform != TargetPlatform.android)) {
+      _logger.err(
+        'Coordinated device tests currently require Android devices.',
+      );
+      return 1;
+    }
+    if (coordinated && (boolArg('coverage') || boolArg('record-video'))) {
+      _logger.err(
+        'Coordinated device tests currently support execution without coverage or video recording.',
+      );
+      return 1;
     }
 
-    final device = devices.single;
+    final device = devices.values.first;
     final isWeb = device.targetPlatform == TargetPlatform.web;
 
     final emitTestManifest =
-        optionalBoolArg('emit-test-manifest') ?? config.emitTestManifest;
+        coordinated ||
+        (optionalBoolArg('emit-test-manifest') ?? config.emitTestManifest);
 
     // Validate that flavors are not used with web platform
     if (isWeb && stringArg('flavor') != null) {
@@ -409,6 +412,37 @@ See https://github.com/leancodepl/patrol/issues/1316 to learn more.
       await _build(androidOpts, iosOpts, macosOpts, webOpts, device);
     }
 
+    final screenshotsOutputDir =
+        stringArg('screenshots-output-dir') ?? '$testDirectory/screenshots';
+    if (coordinated) {
+      await Future.wait(
+        devices.values.map(
+          (d) => _preExecute(androidOpts, iosOpts, macosOpts, d, uninstall),
+        ),
+      );
+      try {
+        await _androidTestBackend.executeOnDevices(
+          androidOpts,
+          devices,
+          showFlutterLogs: boolArg('show-flutter-logs'),
+          hideTestSteps: boolArg('hide-test-steps'),
+          clearTestSteps: boolArg('clear-test-steps'),
+        );
+      } finally {
+        await Future.wait(
+          devices.values.map((device) async {
+            await _androidTestBackend.pullDeviceScreenshots(
+              device,
+              '$screenshotsOutputDir/device-${Uri.encodeComponent(device.id)}',
+            );
+            if (uninstall && packageName != null) {
+              await _androidTestBackend.uninstall(packageName, device);
+            }
+          }),
+        );
+      }
+      return 0;
+    }
     await _preExecute(androidOpts, iosOpts, macosOpts, device, uninstall);
 
     if (coverageMode == CoverageMode.vm) {
@@ -437,8 +471,7 @@ See https://github.com/leancodepl/patrol/issues/1316 to learn more.
       hideTestSteps: boolArg('hide-test-steps'),
       clearTestSteps: boolArg('clear-test-steps'),
       testDirectory: testDirectory,
-      screenshotsOutputDir:
-          stringArg('screenshots-output-dir') ?? '$testDirectory/screenshots',
+      screenshotsOutputDir: screenshotsOutputDir,
     );
 
     // Converted after the run, once the runner has written the raw JS coverage.

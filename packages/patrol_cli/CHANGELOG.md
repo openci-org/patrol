@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Coordinate named Android devices in `patrol test` and `test-without-building`
+  with `--devices deviceA=<id>,deviceB=<id>`. Build once and run each
+  device-scoped step on its selected device.
+
 - When Chromium cannot be installed for web tests because the OS is newer than the Playwright
   bundled with `patrol`, the error now says to update `patrol` and, on Ubuntu, which
   `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE` value works as a fallback. On an Ubuntu older than 20.04 it

@@ -65,12 +65,15 @@ abstract class PatrolCommand extends Command<int> {
   }
 
   /// A command that expects only one device but got more should throw.
-  void usesDeviceOption() {
+  void usesDeviceOption({bool coordinated = false}) {
     argParser.addMultiOption(
       'device',
       aliases: ['devices'],
       abbr: 'd',
-      help: 'Devices to run the tests on. If empty, the first device is used.',
+      help: coordinated
+          ? 'Select a device, or coordinate Android devices with --devices '
+                'deviceA=<id>,deviceB=<id>. Bare device IDs also work as names.'
+          : 'Devices to run the tests on. If empty, the first device is used.',
       valueHelp: "all, emulator-5554, 'iPhone 14'",
     );
   }

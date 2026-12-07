@@ -8,6 +8,7 @@ import 'package:file/file.dart';
 import 'package:meta/meta.dart';
 import 'package:patrol_cli/src/android/android_test_codegen.dart';
 import 'package:patrol_cli/src/android/android_video_recording_manager.dart';
+import 'package:patrol_cli/src/android/multi_device_coordinator.dart';
 import 'package:patrol_cli/src/base/exceptions.dart';
 import 'package:patrol_cli/src/base/extensions/completer.dart';
 import 'package:patrol_cli/src/base/logger.dart';
@@ -24,6 +25,7 @@ import 'package:patrol_log/patrol_log.dart';
 import 'package:patrol_log/patrol_log_reader.dart';
 import 'package:platform/platform.dart';
 import 'package:process/process.dart';
+import 'package:uuid/uuid.dart';
 
 /// Provides functionality to build, install, run, and uninstall Android apps.
 ///
@@ -817,6 +819,81 @@ allprojects { project ->
     });
   }
 
+  /// Runs one build on all named devices with a common step coordinator.
+  Future<void> executeOnDevices(
+    AndroidAppOptions options,
+    Map<String, Device> devices, {
+    required bool showFlutterLogs,
+    required bool hideTestSteps,
+    required bool clearTestSteps,
+    List<String> onlyTests = const [],
+  }) async {
+    final group = MultiDeviceCoordinator(
+      devices.keys.toSet(),
+      log: _logger.info,
+    );
+    var active = true;
+    _disposeScope.addDispose(() {
+      if (active) {
+        group.abort('Coordinated test interrupted');
+      }
+    });
+    try {
+      await Future.wait(
+        devices.entries.map((entry) async {
+          final name = entry.key;
+          final device = entry.value;
+          final adb = ['adb', '-s', device.id, 'forward'];
+          int? port;
+          try {
+            final forward = await _processManager.run([
+              ...adb,
+              'tcp:0',
+              'tcp:${options.appServerPort}',
+            ]);
+            if (forward.exitCode != 0) {
+              throw StateError(forward.stdErr);
+            }
+            port = int.parse(forward.stdOut.trim());
+            await executeWithoutBuilding(
+              options,
+              device,
+              flavor: options.flutter.flavor,
+              onlyTests: onlyTests,
+              showFlutterLogs: showFlutterLogs,
+              hideTestSteps: hideTestSteps,
+              clearTestSteps: clearTestSteps,
+              participant: (
+                name: name,
+                endpoint: Uri(
+                  scheme: 'http',
+                  host: '127.0.0.1',
+                  port: port,
+                  path: '/multiDeviceStep',
+                ),
+                group: group,
+              ),
+            );
+            group.finished(name);
+          } on Object catch (error) {
+            group.abort('$name (${device.id}): $error');
+          } finally {
+            if (port != null) {
+              await _processManager.run([...adb, '--remove', 'tcp:$port']);
+            }
+          }
+        }),
+      );
+      if (group.error case final reason?) {
+        throwToolExit(reason);
+      }
+      _logger.info('Coordinated tests passed on ${devices.keys.join(', ')}.');
+    } finally {
+      active = false;
+      group.close();
+    }
+  }
+
   /// Runs already-built tests without rebuilding, via `adb shell am instrument`
   /// (the true no-rebuild path, no Gradle up-to-date check). Requires a prior
   /// `patrol build android --emit-test-manifest`, whose generated JUnit classes
@@ -833,6 +910,7 @@ allprojects { project ->
     required bool clearTestSteps,
     List<String> onlyTests = const [],
     void Function(Entry entry)? onLogEntry,
+    ({String name, Uri endpoint, MultiDeviceCoordinator group})? participant,
   }) async {
     final packageName = options.packageName;
     if (packageName == null) {
@@ -865,7 +943,10 @@ allprojects { project ->
     final (instrumentPackage, instrumentRunner) =
         await _resolveInstrumentationComponent(packageName, device);
 
-    await _disposeScope.run((scope) async {
+    void log(String message) => _logger.info(
+      participant == null ? message : '[${participant.name}] $message',
+    );
+    Future<void> run(String selector) => _disposeScope.run((scope) async {
       final processLogcat =
           await _adb.logcat(
               device: device.id,
@@ -887,7 +968,7 @@ allprojects { project ->
           PatrolLogReader(
               listenStdOut: processLogcat.listenStdOut,
               scope: scope,
-              log: _logger.info,
+              log: log,
               reportPath: reportPath,
               showFlutterLogs: showFlutterLogs,
               hideTestSteps: hideTestSteps,
@@ -903,32 +984,75 @@ allprojects { project ->
       // `am instrument -w` exits 0 even when tests fail, so detect failure from
       // its textual output instead of the exit code.
       var failed = false;
+      var ranTests = false;
+      final token = participant == null ? null : const Uuid().v4();
       final process =
           await _adb.instrument(
               packageName: instrumentPackage,
               intentClass: instrumentRunner,
               device: device.id,
-              arguments: {'class': classArg},
+              arguments: {'class': selector, 'patrolMultiDeviceToken': ?token},
             )
             ..disposedBy(scope);
-      process
-          .listenStdOut((l) {
-            if (l.contains('FAILURES!!!') ||
-                l.contains('INSTRUMENTATION_FAILED') ||
-                l.contains('Process crashed')) {
-              failed = true;
-            }
-            _logger.detail('\t: $l');
-          })
-          .disposedBy(scope);
+      final stdout = process.listenStdOut((l) {
+        if (RegExp(r'^OK \([1-9]\d* tests?\)$').hasMatch(l.trim())) {
+          ranTests = true;
+        }
+        if (l.contains('FAILURES!!!') ||
+            l.contains('INSTRUMENTATION_FAILED') ||
+            l.contains('Process crashed')) {
+          failed = true;
+        }
+        _logger.detail('\t: $l');
+      });
+      final drained = stdout.asFuture<void>();
       process.listenStdErr((l) => _logger.detail('\t$l')).disposedBy(scope);
 
-      final exitCode = await process.exitCode;
+      final completed = process.exitCode.then((code) async {
+        await drained;
+        return code;
+      });
+      final stop = Completer<void>();
+      final driver = participant?.group.drive(
+        participant.name,
+        participant.endpoint,
+        token!,
+        stop.future,
+      );
+      int? exitCode;
+      try {
+        exitCode = participant == null
+            ? await completed
+            : await Future.any<int?>([
+                completed,
+                participant.group.aborted.then<int?>((_) => null),
+              ]);
+      } finally {
+        stop.complete();
+        await driver;
+      }
+      if (exitCode == null) {
+        process.kill();
+        await _processManager.run([
+          'adb',
+          '-s',
+          device.id,
+          'shell',
+          'am',
+          'force-stop',
+          packageName,
+        ]);
+      }
       patrolLogReader.stopTimer();
       processLogcat.kill();
-      _logger.info(patrolLogReader.summary);
+      // The coordinated am-instrument run produces native results for each
+      // selector. The Gradle HTML report in the usual summary belongs to a
+      // different execution path.
+      if (participant == null) {
+        log(patrolLogReader.summary);
+      }
 
-      if (exitCode == 0 && !failed) {
+      if (exitCode == 0 && !failed && (participant == null || ranTests)) {
         task.complete('Completed executing $subject');
       } else {
         const cause = 'am instrument reported failing tests';
@@ -936,6 +1060,48 @@ allprojects { project ->
         throw Exception(cause);
       }
     });
+
+    // A bare am instrument does not launch Android Test Orchestrator. Give
+    // each coordinated case its own app process and the same manifest order
+    // on every device. The APKs and port mappings are reused across cases.
+    final selectors = participant == null
+        ? [classArg]
+        : _coordinatedSelectors(classArg, generatedClassNames.first);
+    for (final selector in selectors) {
+      if (participant?.group.error case final reason?) {
+        throwToolExit(reason);
+      }
+      await run(selector);
+      if (participant != null) {
+        await participant.group.completeTest(participant.name, selector);
+      }
+    }
+  }
+
+  List<String> _coordinatedSelectors(String classArg, String generatedClass) {
+    final manifest = TestManifest.loadFromBuild(_rootDirectory);
+    if (manifest == null) {
+      throwToolExit(
+        'Coordinated tests need a build-time test manifest. Build with --emit-test-manifest.',
+      );
+    }
+    final package = generatedClass.substring(
+      0,
+      generatedClass.lastIndexOf('.'),
+    );
+    final selected = classArg.split(',').toSet();
+    final selectors = [
+      for (final name in generatePerFileTestNames(manifest.tests))
+        if (selected.contains('$package.${name.className}') ||
+            selected.contains('$package.${name.qualified}'))
+          '$package.${name.qualified}',
+    ];
+    if (selectors.isEmpty) {
+      throwToolExit(
+        'No coordinated tests matched the generated Android tests.',
+      );
+    }
+    return selectors;
   }
 
   /// Builds the `-e class` value for `am instrument`: the generated classes
@@ -1274,7 +1440,6 @@ allprojects { project ->
 
   /// Pulls native screenshots from [device] into [outputDir]. Best-effort: never
   /// throws; a missing directory (nothing captured) is not an error.
-  @visibleForTesting
   Future<void> pullDeviceScreenshots(Device device, String outputDir) async {
     try {
       final destination = _rootDirectory.childDirectory(outputDir);
